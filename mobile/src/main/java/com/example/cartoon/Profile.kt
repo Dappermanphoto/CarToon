@@ -69,7 +69,7 @@ enum class ProfileField(val label: String, val example: String, val maxLength: I
     MODEL("Model", "S10", 24),
     TRIM("Sub-model / trim", "LS", 24),
     ENGINE("Engine", "4.3L V6", 30),
-    VIN("VIN (17 characters)", "1GCCS14W018123456", 17),
+    VIN("VIN (17 characters)", "1GCCS14W010000000", 17),
     FUEL("Fuel", "Gasoline", 20),
     DRIVE("Drive", "RWD", 20),
     TRANSMISSION("Transmission", "4-speed automatic", 30),

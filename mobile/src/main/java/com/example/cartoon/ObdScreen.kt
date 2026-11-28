@@ -69,6 +69,13 @@ private enum class ObdView(val label: String) {
     SMOG("Smog"), TRIPS("Trips"), HEALTH("Health"), OVERLAY("Overlay"), DRIVE("Drive"), LOG("Record"), TERMINAL("Terminal"),
 }
 
+/** The views sorted into three groups so the top bar shows 3 buttons plus a few choices, not 13 at once. */
+private enum class ObdGroup(val label: String, val views: List<ObdView>) {
+    LIVE("Live", listOf(ObdView.CLUSTER, ObdView.SPLIT, ObdView.GRAPH, ObdView.LIST, ObdView.VOLTS, ObdView.OVERLAY, ObdView.DRIVE)),
+    CHECK("Check", listOf(ObdView.CODES, ObdView.SMOG, ObdView.HEALTH)),
+    LOGS("Logs", listOf(ObdView.TRIPS, ObdView.LOG, ObdView.TERMINAL)),
+}
+
 @Composable
 fun ObdScreen(
     obd: ObdManager,
@@ -130,8 +137,6 @@ fun ObdScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     BigButton("Open Settings", onOpenSettings)
                     Spacer(Modifier.width(10.dp))
-                    Pill("Demo: Honda Accord", color = cs.onSurfaceVariant, onClick = { obd.startDemo() })
-                    Spacer(Modifier.width(8.dp))
                     Pill("Demo: 2001 S-10 LS", color = cs.onSurfaceVariant, onClick = { obd.startDemoS10() })
                 }
             }
@@ -145,13 +150,13 @@ fun ObdScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     BigButton(if (obd.message == null) "Connect" else "Try again", connect)
                     Spacer(Modifier.width(10.dp))
+                    Pill("Switch adapter", color = cs.onSurfaceVariant, onClick = onOpenSettings)
+                    Spacer(Modifier.width(8.dp))
                     obd.unsupportedAdapter?.let { u ->
                         val ctx = androidx.compose.ui.platform.LocalContext.current
                         Pill("Get the ${u.appName} app", selected = true, onClick = { openOnPhone(ctx, u.storeUri) })
                         Spacer(Modifier.width(8.dp))
                     }
-                    Pill("Demo: Honda Accord", color = cs.onSurfaceVariant, onClick = { obd.startDemo() })
-                    Spacer(Modifier.width(8.dp))
                     Pill("Demo: 2001 S-10 LS", color = cs.onSurfaceVariant, onClick = { obd.startDemoS10() })
                 }
             }
@@ -169,6 +174,12 @@ fun ObdScreen(
                     fontSize = ui.body,
                     color = cs.onSurfaceVariant,
                 )
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill("Cancel", color = cs.onSurfaceVariant, onClick = { obd.disconnect() })
+                    Pill("Demo mode", color = cs.onSurfaceVariant, onClick = { obd.startDemoS10() })
+                    Pill("Switch adapter", selected = true, onClick = onOpenSettings)
+                }
             }
 
             editing != null -> GaugeEditor(
@@ -180,13 +191,14 @@ fun ObdScreen(
             )
 
             else -> {
+                val group = ObdGroup.entries.first { view in it.views }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(
                         Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        ObdView.entries.filter { !(ui.car && it == ObdView.TERMINAL) }.forEach { v ->
-                            Pill(v.label, selected = view == v, onClick = { view = v })
+                        ObdGroup.entries.forEach { g ->
+                            Pill(g.label, selected = g == group, onClick = { if (g != group) view = g.views.first() })
                         }
                     }
                     Spacer(Modifier.width(8.dp))
@@ -199,6 +211,23 @@ fun ObdScreen(
                         Spacer(Modifier.width(8.dp))
                     }
                     Pill(if (obd.inDemo) "Exit demo" else "Disconnect", color = cs.onSurfaceVariant, onClick = { obd.disconnect() })
+                }
+                Spacer(Modifier.height(if (ui.short) 4.dp else 8.dp))
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    group.views.filter { !(ui.car && it == ObdView.TERMINAL) }.forEach { v ->
+                        val on = view == v
+                        Text(
+                            v.label,
+                            fontSize = ui.body,
+                            fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+                            color = if (on) cs.primary else cs.onSurfaceVariant,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (on) cs.primary.copy(alpha = 0.16f) else Color.Transparent)
+                                .clickable { view = v }
+                                .padding(horizontal = 14.dp, vertical = if (ui.car) 12.dp else 8.dp),
+                        )
+                    }
                 }
                 if (obd.inDemo) {
                     Spacer(Modifier.height(6.dp))

@@ -1,5 +1,18 @@
 # Changelog
 
+## v2.4.1
+- Test vehicle report never reaches GitHub (in-app preview only). One demo vehicle (S-10) instead of two.
+
+## v2.4
+- Works on Android 11 and newer (was Android 13+): older Bluetooth permissions, older Bluetooth write calls and theme colours handled.
+- Vehicle report: after connecting while parked, CarToon can notice sensors it doesn't know and offer to open a pre-filled GitHub issue (VIN cut to 10 characters, no Bluetooth address). Per-vehicle "don't ask again". Settings > Vehicle report has a test button.
+- Privacy and hardening: sign-in tokens, vehicle IDs and recordings are excluded from cloud backup; the boot receiver is no longer exported; sample VIN replaced; R8 keep rules added; README lists every permission.
+
+## v2.3
+- Cleaner OBD top bar: the 13 view buttons are now three groups (Live, Check, Logs) with a sub-row for each.
+- Connecting screen has Cancel, Demo mode and Switch adapter buttons, and the Not connected screen has Switch adapter.
+- Voltage calibration offset (Settings): add or subtract volts so the reading matches a meter on the battery.
+
 ## v2.2
 - Drive recorder (OBD > Record): saves your sensors to a CSV file twice a second while you drive, keeps recording with the screen off, and copies the file to Downloads/CarToon when you stop. Key sensors or everything the car reports. Built-in chart viewer (pick up to 3 sensors, drag to read values), plus Share and Delete. Opens in Excel or Google Sheets.
 - Sensor list redesign: grouped (Engine, Temperatures, Fuel & air, Electrical, Emissions, GM extras), foldable groups, pinned favourites, hide sensors you don't care about, range bars, 1-3 columns, roomy or compact.

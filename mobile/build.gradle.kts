@@ -20,10 +20,10 @@ android {
 
     defaultConfig {
         applicationId = "com.slowcd7.cartoon"
-        minSdk = 33
+        minSdk = 30
         targetSdk = 37
-        versionCode = 9
-        versionName = "2.2"
+        versionCode = 12
+        versionName = "2.4.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -50,6 +50,9 @@ android {
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlinx.**")
+                keepRules {
+                    files.add(file("proguard-rules.pro"))
+                }
             }
         }
     }

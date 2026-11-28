@@ -261,3 +261,19 @@ Your own keys never go into the code. They are typed into the app's Settings.
   GitHub (to check for updates).
 - OBD tools can read and clear codes on your car. Use them at your own risk, and never operate the
   app while driving.
+
+## Permissions: what CarToon asks for and why
+
+| Permission | Why |
+|---|---|
+| Bluetooth scan / connect (Android 12+), or Bluetooth + location (Android 11) | Find and talk to your OBD-II adapter. Location is only used by Android 11 to allow Bluetooth scanning; CarToon doesn't read your position. |
+| Internet | Lyrics, Spotify, YouTube, VIN lookup and update checks. |
+| Install unknown apps | Lets the in-app updater hand a downloaded update to Android's installer. You confirm every install. |
+| Microphone, display over other apps | Declared for features under development. CarToon doesn't currently record audio or draw over other apps. |
+| Start at boot, foreground service, notifications | The quiet connection service that finds your adapter when you get in the car. |
+
+CarToon needs Android 11 or newer. Spotify sign-in tokens, vehicle IDs and recorded drives are left out of Android cloud backup.
+
+## Sending an OBD report
+
+If your car reports sensors CarToon doesn't know, CarToon can offer (after connecting, while parked) to open a pre-filled GitHub issue labelled `obd-discovery`. Nothing is sent unless you tap *Yes, Open GitHub* and submit the issue. The VIN is shortened to 10 characters and no Bluetooth address is included.

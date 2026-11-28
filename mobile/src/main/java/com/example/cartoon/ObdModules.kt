@@ -26,6 +26,7 @@ class ObdModules(context: Context, val obd: ObdManager) {
     val perf = PerfTimer(obd, scheduler)
     val unknownPids = UnknownPidLog(context, obd)
     val recorder = DriveRecorder(context, obd, scheduler)
+    val capability = CapabilityDiscovery(context, obd)
 
     init {
         scheduler.start(scope)
@@ -39,6 +40,7 @@ class ObdModules(context: Context, val obd: ObdManager) {
         perf.start(scope)
         unknownPids.start(scope)
         recorder.start(scope)
+        capability.start(scope)
     }
 
     fun stop() {

@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
         modules = ObdHub.modules(this)
         DashPrefs.init(this)
         PanelPrefs.init(this)
+        CalPrefs.init(this)
         ListPrefs.init(this)
         DtcDictionary.init(this)
         setContent { CarToonApp(player, tracker, spotify, obd, modules) }
@@ -304,6 +305,8 @@ fun CarToonApp(player: ExoPlayer, tracker: NowPlayingTracker, spotify: SpotifyCo
                                     AdvancedSettingsSections(modules)
                                     WallpaperSection(wallpapers)
                                     ReadabilitySection()
+                                    CalibrationSection()
+                                    CapabilitySection(modules.capability)
                                     ParkedSection(parked)
                                 },
                                 onSecretTap = parked::secretTap,
@@ -353,8 +356,9 @@ fun CarToonApp(player: ExoPlayer, tracker: NowPlayingTracker, spotify: SpotifyCo
                 )
                 // Quietly checks GitHub when the app opens; only speaks up if there is an update.
                 if (!car) UpdatePrompt()
+                if (!car) CapabilityPrompt(modules.capability)
                 if (!car) WelcomeGate(onTryDemo = {
-                    obd.startDemo()
+                    obd.startDemoS10()
                     tab = Tab.OBD
                 })
             }

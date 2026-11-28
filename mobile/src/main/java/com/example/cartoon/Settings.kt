@@ -102,6 +102,7 @@ fun AppSettings.toTheme(context: Context? = null): AppTheme = when (themeMode) {
         } ?: true
         val base = when {
             context == null -> darkColorScheme()
+            android.os.Build.VERSION.SDK_INT < 31 -> if (dark) darkColorScheme() else lightColorScheme()
             dark -> dynamicDarkColorScheme(context)
             else -> dynamicLightColorScheme(context)
         }

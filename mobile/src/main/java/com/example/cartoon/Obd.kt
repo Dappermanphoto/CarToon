@@ -516,7 +516,15 @@ class ObdManager(context: Context) {
             } else {
                 BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
             }
-            g.writeDescriptor(cccd, value)
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                g.writeDescriptor(cccd, value)
+            } else {
+                @Suppress("DEPRECATION")
+                run {
+                    cccd.value = value
+                    g.writeDescriptor(cccd)
+                }
+            }
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
@@ -529,6 +537,13 @@ class ObdManager(context: Context) {
             value: ByteArray,
         ) {
             feed(value)
+        }
+
+        // Android 12 and older call this version instead
+        @Deprecated("Used on Android 12 and older")
+        override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+            @Suppress("DEPRECATION")
+            characteristic.value?.let { feed(it) }
         }
     }
 
@@ -617,7 +632,17 @@ class ObdManager(context: Context) {
         var i = 0
         while (i < bytes.size) {
             val part = bytes.copyOfRange(i, minOf(bytes.size, i + size))
-            if (g.writeCharacteristic(c, part, type) != BluetoothStatusCodes.SUCCESS) return false
+            val ok = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                g.writeCharacteristic(c, part, type) == BluetoothStatusCodes.SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                run {
+                    c.writeType = type
+                    c.value = part
+                    g.writeCharacteristic(c)
+                }
+            }
+            if (!ok) return false
             i += size
             if (i < bytes.size) delay(20)
         }
@@ -729,7 +754,7 @@ class ObdManager(context: Context) {
     private suspend fun query(key: String): Float? {
         if (key == "ATRV") {
             val r = command("ATRV") ?: return null
-            return Regex("""\d+(\.\d+)?""").find(r)?.value?.toFloatOrNull()
+            return Regex("""\d+(\.\d+)?""").find(r)?.value?.toFloatOrNull()?.let { it + CalPrefs.voltageOffset }
         }
         val pid = ObdPids[key] ?: return null
         CustomPids.spec(key)?.let { return queryCustom(key, pid, it) }
@@ -1243,7 +1268,12 @@ class ObdManager(context: Context) {
             UUID.fromString("6e400001-b5a3-f393-e0a9-e50e24dcca9e"),
         )
 
-        val PERMISSIONS = arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        val PERMISSIONS: Array<String> = if (android.os.Build.VERSION.SDK_INT >= 31) {
+            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            // Android 11 and older find Bluetooth devices through the location permission
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
 
         fun hasPermission(context: Context): Boolean = PERMISSIONS.all {
             ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED

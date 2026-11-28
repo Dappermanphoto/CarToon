@@ -301,7 +301,10 @@ class CarTriggerReceiver : BroadcastReceiver() {
             BluetoothDevice.ACTION_ACL_CONNECTED -> {
                 val device = if (android.os.Build.VERSION.SDK_INT >= 33) {
                     intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-                } else null
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+                }
                 // Our own adapter connecting isn't a sign of anything new
                 if (device?.address != cache.address && cache.backgroundConnect) ObdService.start(context)
             }
