@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.2
+- Drive recorder (OBD > Record): saves your sensors to a CSV file twice a second while you drive, keeps recording with the screen off, and copies the file to Downloads/CarToon when you stop. Key sensors or everything the car reports. Built-in chart viewer (pick up to 3 sensors, drag to read values), plus Share and Delete. Opens in Excel or Google Sheets.
+- Sensor list redesign: grouped (Engine, Temperatures, Fuel & air, Electrical, Emissions, GM extras), foldable groups, pinned favourites, hide sensors you don't care about, range bars, 1-3 columns, roomy or compact.
+- Readability over wallpaper: dark backdrop box behind the OBD, Profile and Settings pages and adjustable card opacity (Settings > Readability).
+- Wallpaper: a clear "Remove wallpaper" button that removes it everywhere.
+- Build and Share.bat: builds the APK and copies it to your OneDrive/Dropbox folder (edit share-folder.txt) so you can install it on your phone without a cable.
+
 ## v2.0
 - More adapters: Bluetooth Low Energy and Bluetooth Classic (SPP), for Vgate iCar Pro, OBDLink, Veepeak, BAFX, generic ELM327 and more. Classic adapters must be paired in Android settings first.
 - BlueDriver, FIXD and Carista are detected by name, shown as "Not supported", with a link to their own app.

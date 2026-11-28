@@ -113,23 +113,23 @@ class WallpaperSlot(private val prefs: SharedPreferences, private val key: Strin
         private set
     var hasImage by mutableStateOf(file.exists())
         private set
-    var brightness by mutableFloatStateOf(prefs.getFloat("${key}_bright", DEFAULT_BRIGHTNESS))
+    @set:JvmName("assign_brightness") var brightness by mutableFloatStateOf(prefs.getFloat("${key}_bright", DEFAULT_BRIGHTNESS))
         private set
-    var vignette by mutableFloatStateOf(prefs.getFloat("${key}_vig", DEFAULT_VIGNETTE))
+    @set:JvmName("assign_vignette") var vignette by mutableFloatStateOf(prefs.getFloat("${key}_vig", DEFAULT_VIGNETTE))
         private set
     var tintHex by mutableStateOf(prefs.getString("${key}_tint", "").orEmpty())
         private set
-    var tintOpacity by mutableFloatStateOf(prefs.getFloat("${key}_tint_a", DEFAULT_TINT_OPACITY))
+    @set:JvmName("assign_tintOpacity") var tintOpacity by mutableFloatStateOf(prefs.getFloat("${key}_tint_a", DEFAULT_TINT_OPACITY))
         private set
 
     val tintColor: Color? get() = parseHexColor(tintHex)
 
-    fun changeBrightness(v: Float) {
+    fun setBrightness(v: Float) {
         brightness = v
         prefs.edit().putFloat("${key}_bright", v).apply()
     }
 
-    fun changeVignette(v: Float) {
+    fun setVignette(v: Float) {
         vignette = v
         prefs.edit().putFloat("${key}_vig", v).apply()
     }
@@ -139,16 +139,16 @@ class WallpaperSlot(private val prefs: SharedPreferences, private val key: Strin
         prefs.edit().putString("${key}_tint", hex).apply()
     }
 
-    fun changeTintOpacity(v: Float) {
+    fun setTintOpacity(v: Float) {
         tintOpacity = v
         prefs.edit().putFloat("${key}_tint_a", v).apply()
     }
 
     fun resetEdits() {
-        changeBrightness(DEFAULT_BRIGHTNESS)
-        changeVignette(DEFAULT_VIGNETTE)
+        setBrightness(DEFAULT_BRIGHTNESS)
+        setVignette(DEFAULT_VIGNETTE)
         setTint("")
-        changeTintOpacity(DEFAULT_TINT_OPACITY)
+        setTintOpacity(DEFAULT_TINT_OPACITY)
     }
 
     suspend fun import(context: Context, uri: Uri): Boolean {
@@ -197,8 +197,8 @@ class WallpaperStore(context: Context) {
     fun colors(base: ColorScheme, landscapeScreen: Boolean): ColorScheme =
         if (active(landscapeScreen) == null) base
         else base.copy(
-            surface = base.surface.copy(alpha = 0.80f),
-            surfaceVariant = base.surfaceVariant.copy(alpha = 0.88f),
+            surface = base.surface.copy(alpha = PanelPrefs.cardOpacity),
+            surfaceVariant = base.surfaceVariant.copy(alpha = (PanelPrefs.cardOpacity + 0.06f).coerceAtMost(1f)),
         )
 }
 
@@ -340,8 +340,16 @@ fun WallpaperSection(store: WallpaperStore) {
             }
             if (slot.hasImage) {
                 Pill("Reset edits", color = cs.onSurfaceVariant, onClick = { slot.resetEdits() })
-                Pill("Remove", color = cs.onSurfaceVariant, onClick = { slot.clear() })
             }
+        }
+        if (store.portrait.hasImage || store.landscape.hasImage) {
+            Spacer(Modifier.height(10.dp))
+            // Always visible (not inside the scrolling row) and clears BOTH photos, since one photo covers both screens
+            Pill("Remove wallpaper", color = Color(0xFFFF5449), onClick = {
+                store.portrait.clear()
+                store.landscape.clear()
+                note = "Wallpaper removed."
+            })
         }
         if (ui.car && !slot.hasImage) {
             Spacer(Modifier.height(8.dp))
@@ -355,9 +363,9 @@ fun WallpaperSection(store: WallpaperStore) {
         if (slot.hasImage) {
             Spacer(Modifier.height(14.dp))
             Text("Brightness", fontSize = ui.small, color = cs.onSurfaceVariant)
-            AdvSlider(slot.brightness, 0.2f..1.5f) { slot.changeBrightness(it) }
+            AdvSlider(slot.brightness, 0.2f..1.5f) { slot.setBrightness(it) }
             Text("Vignette (darker edges)", fontSize = ui.small, color = cs.onSurfaceVariant)
-            AdvSlider(slot.vignette, 0f..0.9f) { slot.changeVignette(it) }
+            AdvSlider(slot.vignette, 0f..0.9f) { slot.setVignette(it) }
 
             Spacer(Modifier.height(4.dp))
             Text("Color tint", fontSize = ui.small, color = cs.onSurfaceVariant)
@@ -415,7 +423,7 @@ fun WallpaperSection(store: WallpaperStore) {
                     fontWeight = FontWeight.SemiBold,
                     color = cs.onSurfaceVariant,
                 )
-                AdvSlider(slot.tintOpacity, 0f..0.8f) { slot.changeTintOpacity(it) }
+                AdvSlider(slot.tintOpacity, 0f..0.8f) { slot.setTintOpacity(it) }
             }
         }
     }

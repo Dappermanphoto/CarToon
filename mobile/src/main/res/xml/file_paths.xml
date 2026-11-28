@@ -2,4 +2,6 @@
 <paths>
     <!-- Where the updater saves a downloaded update before installing it -->
     <cache-path name="updates" path="updates/" />
+    <!-- Drive recordings (CSV) that can be shared -->
+    <files-path name="drives" path="drives/" />
 </paths>

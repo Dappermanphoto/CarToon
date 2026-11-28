@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -65,7 +66,7 @@ private const val GAUGE_NAME_MAX = 16
 
 private enum class ObdView(val label: String) {
     CODES("Codes"), CLUSTER("Cluster"), SPLIT("Split"), GRAPH("Graph"), LIST("List"), VOLTS("Voltage"),
-    SMOG("Smog"), TRIPS("Trips"), HEALTH("Health"), OVERLAY("Overlay"), DRIVE("Drive"), TERMINAL("Terminal"),
+    SMOG("Smog"), TRIPS("Trips"), HEALTH("Health"), OVERLAY("Overlay"), DRIVE("Drive"), LOG("Record"), TERMINAL("Terminal"),
 }
 
 @Composable
@@ -99,7 +100,7 @@ fun ObdScreen(
     val supported = obd.supported
     LaunchedEffect(view, gauges, graphPids, overlayPids, supported, editing) {
         val wanted = when (view) {
-            ObdView.CODES, ObdView.SMOG, ObdView.TRIPS, ObdView.TERMINAL -> emptySet()
+            ObdView.CODES, ObdView.SMOG, ObdView.TRIPS, ObdView.TERMINAL, ObdView.LOG -> emptySet()
             ObdView.OVERLAY -> overlayPids.toSet()
             ObdView.DRIVE -> setOf("0D", "0C", "0B", "0F", "10")
             ObdView.CLUSTER -> gauges.map { it.pid }.toSet()
@@ -189,6 +190,10 @@ fun ObdScreen(
                         }
                     }
                     Spacer(Modifier.width(8.dp))
+                    modules?.recorder?.takeIf { it.recording }?.let { r ->
+                        Pill("● REC", color = Color(0xFFFF5449), selected = true, onClick = { view = ObdView.LOG })
+                        Spacer(Modifier.width(8.dp))
+                    }
                     if (view == ObdView.CLUSTER) {
                         Pill("HUD", selected = DashPrefs.hud, onClick = { DashPrefs.toggleHud() })
                         Spacer(Modifier.width(8.dp))
@@ -217,10 +222,11 @@ fun ObdScreen(
                     ObdView.TRIPS -> if (modules != null) TripsView(modules.trips, metric)
                     ObdView.HEALTH -> if (modules != null) HealthView(obd, modules.health, metric)
                     ObdView.GRAPH -> GraphView(obd, metric, graphPids) { graphPids = it }
-                    ObdView.LIST -> ListView(obd, metric)
+                    ObdView.LIST -> SensorList(obd, metric, modules?.thresholds?.breached.orEmpty())
                     ObdView.OVERLAY -> OverlayGraph(obd, metric, overlayPids) { overlayPids = it }
                     ObdView.DRIVE -> if (modules != null) DriveView(modules.fuel, modules.perf, metric)
                     ObdView.TERMINAL -> TerminalView(obd)
+                    ObdView.LOG -> if (modules != null) RecordView(modules.recorder)
                     ObdView.VOLTS -> if (modules != null) VoltagePanel(obd, modules.voltage)
                 }
             }
@@ -830,30 +836,3 @@ private fun GraphView(obd: ObdManager, metric: Boolean, selected: List<String>, 
 
 /* ------------------------------ List ------------------------------ */
 
-@Composable
-private fun ListView(obd: ObdManager, metric: Boolean) {
-    val ui = LocalUi.current
-    val cs = MaterialTheme.colorScheme
-    val available = remember(obd.supported) { ObdPids.everything.filter { it.key in obd.supported } }
-    LazyColumn(
-        contentPadding = PaddingValues(bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        items(available, key = { it.key }) { pid ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(cs.surface)
-                    .padding(horizontal = 16.dp, vertical = if (ui.short) 9.dp else 13.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(pid.name, fontSize = ui.body, modifier = Modifier.weight(1f))
-                Text(pid.format(obd.values[pid.key], metric), fontSize = ui.title, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.width(6.dp))
-                Text(pid.unitFor(metric), fontSize = ui.small, color = cs.onSurfaceVariant, modifier = Modifier.width(44.dp))
-            }
-        }
-    }
-}

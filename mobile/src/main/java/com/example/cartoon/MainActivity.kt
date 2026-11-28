@@ -84,6 +84,8 @@ class MainActivity : ComponentActivity() {
         obd = ObdHub.obd(this)
         modules = ObdHub.modules(this)
         DashPrefs.init(this)
+        PanelPrefs.init(this)
+        ListPrefs.init(this)
         DtcDictionary.init(this)
         setContent { CarToonApp(player, tracker, spotify, obd, modules) }
     }
@@ -248,7 +250,7 @@ fun CarToonApp(player: ExoPlayer, tracker: NowPlayingTracker, spotify: SpotifyCo
                         },
                     )
                 } else {
-                    MainScaffold(tab, onTab = { t ->
+                    MainScaffold(tab, backdrop = wallpapers.active(landscapeScreen) != null && (tab == Tab.OBD || tab == Tab.PROFILE || tab == Tab.SETTINGS), onTab = { t ->
                         // Five quick taps on the Settings icon open a PIN prompt for the hidden tools
                         if (t == Tab.SETTINGS && !car) {
                             val now = android.os.SystemClock.elapsedRealtime()
@@ -301,6 +303,7 @@ fun CarToonApp(player: ExoPlayer, tracker: NowPlayingTracker, spotify: SpotifyCo
                                 extra = {
                                     AdvancedSettingsSections(modules)
                                     WallpaperSection(wallpapers)
+                                    ReadabilitySection()
                                     ParkedSection(parked)
                                 },
                                 onSecretTap = parked::secretTap,
@@ -361,7 +364,7 @@ fun CarToonApp(player: ExoPlayer, tracker: NowPlayingTracker, spotify: SpotifyCo
 
 /** Icon-only side rail on wide screens (car, landscape); icon-only bottom bar on a phone held upright. */
 @Composable
-private fun MainScaffold(tab: Tab, onTab: (Tab) -> Unit, content: @Composable () -> Unit) {
+private fun MainScaffold(tab: Tab, onTab: (Tab) -> Unit, backdrop: Boolean = false, content: @Composable () -> Unit) {
     val ui = LocalUi.current
     val cs = MaterialTheme.colorScheme
     if (ui.wide) {
@@ -402,11 +405,17 @@ private fun MainScaffold(tab: Tab, onTab: (Tab) -> Unit, content: @Composable ()
                     }
                 }
             }
-            Box(Modifier.weight(1f).fillMaxHeight().padding(top = if (ui.short) 4.dp else 12.dp)) { content() }
+            Box(
+                Modifier.weight(1f).fillMaxHeight().padding(top = if (ui.short) 4.dp else 12.dp)
+                    .then(if (backdrop) Modifier.readableBackdrop() else Modifier)
+            ) { content() }
         }
     } else {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) { content() }
+            Box(
+                Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)
+                    .then(if (backdrop) Modifier.padding(horizontal = 6.dp).readableBackdrop() else Modifier)
+            ) { content() }
             Row(
                 Modifier
                     .fillMaxWidth()
