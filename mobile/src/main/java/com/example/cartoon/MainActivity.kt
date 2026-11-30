@@ -87,8 +87,25 @@ class MainActivity : ComponentActivity() {
         PanelPrefs.init(this)
         CalPrefs.init(this)
         ListPrefs.init(this)
+        TabPrefs.init(this)
         DtcDictionary.init(this)
         setContent { CarToonApp(player, tracker, spotify, obd, modules) }
+        handleDriveIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDriveIntent(intent)
+    }
+
+    /** The "Share" button on the "Drive saved" notification. */
+    private fun handleDriveIntent(intent: Intent?) {
+        val i = intent ?: return
+        if (i.action != DriveRecorder.ACTION_SHARE_DRIVE) return
+        val name = i.getStringExtra("drive") ?: return
+        i.action = null
+        window.decorView.post { modules.recorder.shareByName(name) }
     }
 
     override fun onStart() {
@@ -96,6 +113,7 @@ class MainActivity : ComponentActivity() {
         if (NowPlayingTracker.hasAccess(this)) tracker.start()
         if (spotify.wantConnected) spotify.connect(this)
         obd.polling = true
+        AppVisibility.visible = true
         ObdHub.auto(this).trigger("foreground")
     }
 
@@ -106,6 +124,7 @@ class MainActivity : ComponentActivity() {
         tracker.stop()
         spotify.disconnect()
         obd.polling = false
+        AppVisibility.visible = false
     }
 
     override fun onDestroy() {
@@ -162,6 +181,11 @@ fun CarToonApp(player: ExoPlayer, tracker: NowPlayingTracker, spotify: SpotifyCo
     var queue by remember { mutableStateOf<List<MediaEntry>?>(null) }
     // On the car screen, open straight to lyrics for whatever is playing.
     var tab by remember { mutableStateOf(Tab.NOW_PLAYING) }
+    LaunchedEffect(TabPrefs.hidden) {
+        if (tab != Tab.SETTINGS && TabPrefs.isHidden(tab.name)) {
+            tab = Tab.entries.first { it != Tab.SETTINGS && !TabPrefs.isHidden(it.name) }
+        }
+    }
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -307,7 +331,13 @@ fun CarToonApp(player: ExoPlayer, tracker: NowPlayingTracker, spotify: SpotifyCo
                                     ReadabilitySection()
                                     CalibrationSection()
                                     CapabilitySection(modules.capability)
+                                    DriveLogSection(modules.recorder)
                                     ParkedSection(parked)
+                                },
+                                afterUpdates = {
+                                    TabsSection()
+                                    SetupCheckSection(settings, spotify)
+                                    AndroidAutoHelpSection()
                                 },
                                 onSecretTap = parked::secretTap,
                                 obd = obd,
@@ -357,6 +387,8 @@ fun CarToonApp(player: ExoPlayer, tracker: NowPlayingTracker, spotify: SpotifyCo
                 // Quietly checks GitHub when the app opens; only speaks up if there is an update.
                 if (!car) UpdatePrompt()
                 if (!car) CapabilityPrompt(modules.capability)
+                if (!car) LocationPrompts(modules.recorder)
+                if (!car) CrashPrompt()
                 if (!car) WelcomeGate(onTryDemo = {
                     obd.startDemoS10()
                     tab = Tab.OBD
@@ -371,6 +403,7 @@ fun CarToonApp(player: ExoPlayer, tracker: NowPlayingTracker, spotify: SpotifyCo
 private fun MainScaffold(tab: Tab, onTab: (Tab) -> Unit, backdrop: Boolean = false, content: @Composable () -> Unit) {
     val ui = LocalUi.current
     val cs = MaterialTheme.colorScheme
+    val tabs = Tab.entries.filter { it == Tab.SETTINGS || !TabPrefs.isHidden(it.name) }
     if (ui.wide) {
         Row(Modifier.fillMaxSize().safeDrawingPadding()) {
             Column(
@@ -385,7 +418,7 @@ private fun MainScaffold(tab: Tab, onTab: (Tab) -> Unit, backdrop: Boolean = fal
                     Spacer(Modifier.height(16.dp))
                 }
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    val count = Tab.entries.size
+                    val count = tabs.size
                     val clockRoom = 26.dp
                     val fits = maxHeight >= ui.navTarget * count
                     val showClock = maxHeight >= ui.navTarget * count + clockRoom
@@ -395,7 +428,7 @@ private fun MainScaffold(tab: Tab, onTab: (Tab) -> Unit, backdrop: Boolean = fal
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.SpaceEvenly,
                         ) {
-                            Tab.entries.forEach { t -> NavItem(t, t == tab, { onTab(t) }, Modifier.fillMaxWidth()) }
+                            tabs.forEach { t -> NavItem(t, t == tab, { onTab(t) }, Modifier.fillMaxWidth()) }
                             if (showClock) RailClock()
                         }
                     } else {
@@ -404,7 +437,7 @@ private fun MainScaffold(tab: Tab, onTab: (Tab) -> Unit, backdrop: Boolean = fal
                             Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Tab.entries.forEach { t -> NavItem(t, t == tab, { onTab(t) }, Modifier.fillMaxWidth()) }
+                            tabs.forEach { t -> NavItem(t, t == tab, { onTab(t) }, Modifier.fillMaxWidth()) }
                         }
                     }
                 }
@@ -428,7 +461,7 @@ private fun MainScaffold(tab: Tab, onTab: (Tab) -> Unit, backdrop: Boolean = fal
                     .background(cs.surface)
                     .padding(vertical = 4.dp),
             ) {
-                Tab.entries.forEach { t ->
+                tabs.forEach { t ->
                     NavItem(t, t == tab, { onTab(t) }, Modifier.weight(1f))
                 }
             }

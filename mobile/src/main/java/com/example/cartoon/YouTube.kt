@@ -96,6 +96,8 @@ class YouTubeState {
     var error by mutableStateOf<String?>(null)
     var searched by mutableStateOf(false)
     var trending by mutableStateOf<List<YtVideo>>(emptyList())
+    var recommended by mutableStateOf<List<YtVideo>>(emptyList())
+    var recommendedLoaded by mutableStateOf(false)
 }
 
 /** YouTube Data API v3. Each search uses 100 of the free 10,000 daily quota units (~100 searches/day). */
@@ -269,16 +271,29 @@ fun YouTubeScreen(
         }
     }
 
+    // "Recommended for you": built from what you've searched and watched in CarToon (kept on the phone).
+    LaunchedEffect(apiKey) {
+        if (apiKey.isNotBlank() && !state.recommendedLoaded) {
+            state.recommendedLoaded = true
+            state.recommended = YtRecommend.load(context, apiKey)
+        }
+    }
+    val play: (YtVideo) -> Unit = { v ->
+        YtHistory.watched(context, v)
+        onPlay(v)
+    }
+
     fun runSearch() {
         val q = state.query.trim()
         if (q.isEmpty() || apiKey.isBlank()) return
+        YtHistory.searched(context, q)
         keyboardOpen = false
         state.loading = true
         state.error = null
         scope.launch {
             YouTubeApi.search(apiKey, q)
                 .onSuccess { state.results = it }
-                .onFailure { state.error = it.message ?: "Search failed" }
+                .onFailure { state.error = FriendlyErrors.youTube(it) }
             state.loading = false
             state.searched = true
         }
@@ -309,13 +324,7 @@ fun YouTubeScreen(
         }
 
         if (apiKey.isBlank()) {
-            EmptyState(
-                icon = AppIcons.Video,
-                title = "Add your YouTube key",
-                body = "Searching YouTube needs a free YouTube Data API key. Open Settings on your " +
-                    "phone and paste it into the YouTube section.",
-                modifier = Modifier.fillMaxSize(),
-            ) { BigButton("Open Settings", onOpenSettings) }
+            YouTubeSetupGuide(onOpenSettings, Modifier.fillMaxSize())
             return@Column
         }
 
@@ -415,8 +424,10 @@ fun YouTubeScreen(
                 modifier = Modifier.fillMaxSize(),
             ) { BigButton("Try again") { runSearch() } }
 
-            state.results.isEmpty() && !state.searched && state.trending.isNotEmpty() -> Column(Modifier.fillMaxSize()) {
-                Text("Trending now", fontSize = ui.title, fontWeight = FontWeight.Bold)
+            state.results.isEmpty() && !state.searched && (state.recommended.isNotEmpty() || state.trending.isNotEmpty()) -> Column(Modifier.fillMaxSize()) {
+                val forYou = state.recommended.isNotEmpty()
+                Text(if (forYou) "Recommended for you" else "Popular now", fontSize = ui.title, fontWeight = FontWeight.Bold)
+                if (!forYou) Text("Search or watch something and this turns into suggestions picked for you.", fontSize = ui.small, color = cs.onSurfaceVariant)
                 Spacer(Modifier.height(10.dp))
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = if (ui.short) 200.dp else 240.dp),
@@ -425,8 +436,8 @@ fun YouTubeScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(state.trending, key = { it.id }) { video ->
-                        VideoCard(video) { onPlay(video) }
+                    items(if (forYou) state.recommended else state.trending, key = { it.id }) { video ->
+                        VideoCard(video) { play(video) }
                     }
                 }
             }
@@ -447,7 +458,7 @@ fun YouTubeScreen(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 items(state.results, key = { it.id }) { video ->
-                    VideoCard(video) { onPlay(video) }
+                    VideoCard(video) { play(video) }
                 }
             }
         }

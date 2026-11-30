@@ -56,6 +56,7 @@ fun SettingsScreen(
     folder: Uri?,
     onPickFolder: () -> Unit,
     extra: @Composable () -> Unit = {},
+    afterUpdates: @Composable () -> Unit = {},
     onSecretTap: () -> Unit = {},
 ) {
     val ui = LocalUi.current
@@ -81,6 +82,7 @@ fun SettingsScreen(
         FeedbackButton()
         Spacer(Modifier.height(18.dp))
         UpdateSection()
+        afterUpdates()
 
         Section("Look") {
             Label("Theme")
@@ -271,7 +273,7 @@ fun SettingsScreen(
                     else scanPermission.launch(ObdManager.PERMISSIONS)
                 })
             }
-            val likely = listOf("vlink", "obd", "vgate", "elm", "icar")
+            val likely = listOf("vlink", "obd", "vgate", "elm", "icar", "carista", "kiwi", "veepeak", "viecar")
             obd.found.sortedByDescending { d -> likely.any { d.name.lowercase().contains(it) } }.forEach { d ->
                 val chosen = d.address == settings.obdAddress
                 val unsupported = AdapterBrands.detect(d.name)
@@ -281,7 +283,7 @@ fun SettingsScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(if (chosen) cs.primary.copy(alpha = 0.2f) else cs.surfaceVariant)
-                        .clickable(enabled = unsupported == null) {
+                        .clickable {
                             onChange(settings.copy(obdAddress = d.address, obdName = d.name))
                             obd.stopScan()
                         }
@@ -295,12 +297,14 @@ fun SettingsScreen(
                             fontSize = ui.small, color = cs.onSurfaceVariant,
                         )
                         if (unsupported != null) {
-                            Text("Not supported. ${unsupported.message}", fontSize = ui.small, color = cs.error)
+                            Text(
+                                "Experimental: ${unsupported.brand} adapters may be locked to their own app. " +
+                                    "You can still try it.",
+                                fontSize = ui.small, color = cs.tertiary,
+                            )
                         }
                     }
-                    if (unsupported != null) {
-                        Pill("Get the ${unsupported.appName} app", selected = true, onClick = { openOnPhone(context, unsupported.storeUri) })
-                    } else if (chosen) {
+                    if (chosen) {
                         Text("Selected", fontSize = ui.small, color = cs.primary)
                     }
                 }

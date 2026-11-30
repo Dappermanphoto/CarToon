@@ -139,10 +139,30 @@ data class GaugeSlot(val pid: String, val name: String, val style: GaugeKind = G
 
 data class ObdDevice(val name: String, val address: String, val classic: Boolean = false)
 
+/**
+ * What happened during a connection that failed, for the optional report. No hardware address,
+ * no full VIN. [probes] are the protocol attempts as (protocol number, reply).
+ */
+data class ConnectDiag(
+    val btName: String,
+    val brand: String?,
+    val transport: String,
+    val gatt: List<String>,
+    val reset: String,
+    val info: String,
+    val stn: String,
+    val voltage: String,
+    val probes: List<Pair<String, String>>,
+    val openFailed: List<String>,
+    val candidatesTried: Int,
+    val adapterAnswered: Boolean,
+    val isTest: Boolean = false,
+)
+
 /* ------------------------------ Connection ------------------------------ */
 
 /**
- * Talks to an ELM327-style Bluetooth LE OBD adapter (such as the Vgate iCar Pro BLE):
+ * Talks to an ELM327-style Bluetooth OBD adapter (BLE or Classic, such as the Vgate iCar Pro BLE):
  * live sensor data, reading trouble codes, and clearing them.
  */
 @SuppressLint("MissingPermission")
@@ -187,6 +207,16 @@ class ObdManager(context: Context) {
 
     /** False while CarToon is in the background. */
     @Volatile var polling = true
+
+    /** What to keep reading while CarToon is in the background (drive recording). Empty = nothing. */
+    @Volatile var backgroundPids: Set<String> = emptySet()
+
+    /** When the adapter last answered a sensor read (SystemClock.elapsedRealtime), or 0 if it hasn't yet. */
+    @Volatile var lastReply = 0L
+
+    /** Milliseconds since the adapter last answered; 0 in the demo or before the first answer. */
+    fun replyAgeMs(): Long =
+        if (inDemo || lastReply == 0L) 0L else android.os.SystemClock.elapsedRealtime() - lastReply
 
     var gauges by mutableStateOf(loadGauges())
         private set
@@ -251,6 +281,24 @@ class ObdManager(context: Context) {
 
     private var gatt: BluetoothGatt? = null
     private var writeChar: BluetoothGattCharacteristic? = null
+    @Volatile private var candidates: List<Pair<BluetoothGattCharacteristic, BluetoothGattCharacteristic>> = emptyList()
+    @Volatile private var candidateIdx = 0
+    private var pendingBrand: UnsupportedAdapter? = null
+
+    /** Filled in when a manual connection fails, so the app can offer to send a report. */
+    var connectDiag by mutableStateOf<ConnectDiag?>(null)
+
+    // Notes gathered during a connection, for the report
+    private var dgBt = ""
+    private var dgTransport = ""
+    private var dgGatt: List<String> = emptyList()
+    private var dgReset = ""
+    private var dgInfo = ""
+    private var dgStn = ""
+    private var dgVolt = ""
+    private var dgCandidates = 0
+    private val dgProbes = ArrayList<Pair<String, String>>()
+    private val dgOpenFailed = ArrayList<String>()
     private val buffer = StringBuilder()
     private var pendingResponse: CompletableDeferred<String>? = null
     private var ready: CompletableDeferred<Boolean>? = null
@@ -337,13 +385,19 @@ class ObdManager(context: Context) {
             return
         }
         currentAddress = address
-        val brand = AdapterBrands.detect(runCatching { device.name }.getOrNull())
-        if (brand != null) {
-            unsupportedAdapter = brand
-            message = brand.message
-            return
-        }
+        pendingBrand = AdapterBrands.detect(runCatching { device.name }.getOrNull())
         unsupportedAdapter = null
+        connectDiag = null
+        dgBt = AdapterBrands.maskName(runCatching { device.name }.getOrNull())
+        dgTransport = ""
+        dgGatt = emptyList()
+        dgReset = ""
+        dgInfo = ""
+        dgStn = ""
+        dgVolt = ""
+        dgProbes.clear()
+        dgOpenFailed.clear()
+        dgCandidates = 0
         stopScan()
         state = State.CONNECTING
         message = null
@@ -363,30 +417,89 @@ class ObdManager(context: Context) {
             val cachedBle = connCache.transportFor(address)
             if (cachedBle != null && cachedBle in order) order = listOf(cachedBle) + order.filter { it != cachedBle }
             var ok = false
-            for (ble in order) {
-                ok = if (ble) openBle(device) else openSpp(device)
-                if (ok) {
+            outer@ for (ble in order) {
+                candidateIdx = 0
+                while (true) {
+                    dgTransport = if (ble) "BLE" else "Bluetooth Classic"
+                    val opened = if (ble) openBle(device) else openSpp(device)
+                    if (!opened) {
+                        dgOpenFailed += dgTransport
+                        closeLink()
+                        break
+                    }
                     currentBle = ble
-                    break
+                    state = State.STARTING
+                    if (initAdapter()) {
+                        ok = true
+                        break@outer
+                    }
+                    // This serial channel didn't answer. Try the next characteristic pair, then the next transport.
+                    val more = ble && candidateIdx + 1 < candidates.size
+                    closeLink()
+                    delay(700)
+                    state = State.CONNECTING
+                    if (!more) break
+                    candidateIdx++
                 }
-                closeLink()
             }
             if (!ok) {
-                fail(
+                failConnect(
                     "Couldn't reach the adapter. Check that it's plugged in and the ignition is on. " +
-                        "OBDLink LX/MX+ and BAFX adapters must be paired in Android's Bluetooth settings first."
+                        "OBDLink LX/MX+ and BAFX adapters must be paired in Android's Bluetooth settings first.",
+                    adapterAnswered = dgReset.isNotEmpty() && dgReset != "(no answer)",
                 )
                 return@launch
             }
-            state = State.STARTING
-            if (!initAdapter()) {
-                fail("The adapter didn't answer like an OBD adapter.")
-                return@launch
-            }
             state = State.CONNECTED
+            if (supported.size <= 1 && simulator == null && !quiet) connectDiag = buildDiag(adapterAnswered = true)
             scope.launch { readVin() }
             pollLoop()
         }
+    }
+
+    /** Fails a connection attempt. Brand notes and the report offer only show for manual attempts. */
+    private fun failConnect(text: String, adapterAnswered: Boolean) {
+        val b = pendingBrand
+        val diag = if (quiet) null else buildDiag(adapterAnswered)
+        teardown()
+        if (quiet) {
+            message = null
+            return
+        }
+        if (b != null) unsupportedAdapter = b
+        message = b?.message ?: text
+        connectDiag = diag
+    }
+
+    private fun buildDiag(adapterAnswered: Boolean) = ConnectDiag(
+        btName = dgBt, brand = pendingBrand?.brand, transport = dgTransport, gatt = dgGatt,
+        reset = dgReset, info = dgInfo, stn = dgStn, voltage = dgVolt,
+        probes = dgProbes.toList(), openFailed = dgOpenFailed.toList(),
+        candidatesTried = candidateIdx + 1, adapterAnswered = adapterAnswered,
+    )
+
+    /** Runs the connection again from scratch (used by the "Try again" button on the report dialog). */
+    fun retry() {
+        val a = currentAddress
+        connectDiag = null
+        if (a.isEmpty()) return
+        disconnect()
+        connect(a)
+    }
+
+    fun dismissConnectDiag() {
+        connectDiag = null
+    }
+
+    /** A made-up failure so the dialog and report preview can be tried without a car. */
+    fun testConnectDiag() {
+        connectDiag = ConnectDiag(
+            btName = "OBDII-****", brand = null, transport = "BLE",
+            gatt = listOf("FFF0: FFF1[notify], FFF2[write]"), reset = "ELM327 v1.5 (test)", info = "ELM327 v1.5",
+            stn = "?", voltage = "12.4V",
+            probes = listOf("6" to "UNABLETOCONNECT", "5" to "BUSINIT:ERROR", "2" to "NODATA"),
+            openFailed = emptyList(), candidatesTried = 1, adapterAnswered = true, isTest = true,
+        )
     }
 
     private suspend fun openBle(device: BluetoothDevice): Boolean {
@@ -402,7 +515,12 @@ class ObdManager(context: Context) {
         runCatching {
             adapter?.cancelDiscovery()
             val s = runCatching { device.createRfcommSocketToServiceRecord(SPP_UUID).also { it.connect() } }
-                .getOrElse { device.createInsecureRfcommSocketToServiceRecord(SPP_UUID).also { it.connect() } }
+                .recoverCatching { device.createInsecureRfcommSocketToServiceRecord(SPP_UUID).also { it.connect() } }
+                .getOrElse {
+                    // Some cheap adapters don't publish the serial service. Port 1 is where they listen.
+                    val m = device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
+                    (m.invoke(device, 1) as BluetoothSocket).also { it.connect() }
+                }
             socket = s
             val input = s.inputStream
             readJob = scope.launch(Dispatchers.IO) {
@@ -498,7 +616,10 @@ class ObdManager(context: Context) {
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
-            val pair = pickCharacteristics(g)
+            candidates = buildCandidates(g)
+            dgGatt = describeServices(g)
+            dgCandidates = candidates.size
+            val pair = candidates.getOrNull(candidateIdx)
             if (pair == null) {
                 ready?.complete(false)
                 return
@@ -528,7 +649,8 @@ class ObdManager(context: Context) {
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
-            ready?.complete(status == BluetoothGatt.GATT_SUCCESS)
+            // Some adapters report an error here but still send data, so go on and let the handshake decide
+            ready?.complete(true)
         }
 
         override fun onCharacteristicChanged(
@@ -571,22 +693,52 @@ class ObdManager(context: Context) {
         done?.first?.complete(done.second)
     }
 
-    /** Finds the adapter's serial-style channel: one characteristic to listen on, one to write to. */
-    private fun pickCharacteristics(g: BluetoothGatt): Pair<BluetoothGattCharacteristic, BluetoothGattCharacteristic>? {
+    /**
+     * Every serial-style channel the adapter offers, best guess first: a characteristic to listen on
+     * and one to write to. The first pair that gets an answer to ATZ wins (see connect()).
+     */
+    private fun buildCandidates(g: BluetoothGatt): List<Pair<BluetoothGattCharacteristic, BluetoothGattCharacteristic>> {
         val notifyMask = BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE
-        val writeMask = BluetoothGattCharacteristic.PROPERTY_WRITE or
-            BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE
-        val services = g.services.filterNot { it.uuid.toString().startsWith("000018") }
+        val writeMask = BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE
+        val services = g.services
+            .filterNot { it.uuid in STANDARD_SERVICES }
             .sortedByDescending { it.uuid in KNOWN_SERVICES }
-        for (s in services) {
-            val notify = s.characteristics.firstOrNull { it.properties and notifyMask != 0 } ?: continue
-            val write = s.characteristics.firstOrNull {
-                it.properties and writeMask != 0 && it.uuid != notify.uuid
-            } ?: s.characteristics.firstOrNull { it.properties and writeMask != 0 } ?: continue
-            return notify to write
+        val out = ArrayList<Pair<BluetoothGattCharacteristic, BluetoothGattCharacteristic>>()
+        fun add(n: BluetoothGattCharacteristic, w: BluetoothGattCharacteristic) {
+            if (out.none { it.first === n && it.second === w }) out += n to w
         }
-        return null
+        for (s in services) {
+            val notifies = s.characteristics.filter { it.properties and notifyMask != 0 }
+            val writes = s.characteristics.filter { it.properties and writeMask != 0 }
+            for (n in notifies) for (w in writes) if (n.uuid != w.uuid) add(n, w)
+            for (n in notifies) for (w in writes) if (n.uuid == w.uuid) add(n, w) // one channel for both (FFE1 style)
+        }
+        // Listen in one service, write in another
+        val allN = services.flatMap { s -> s.characteristics.filter { it.properties and notifyMask != 0 } }
+        val allW = services.flatMap { s -> s.characteristics.filter { it.properties and writeMask != 0 } }
+        for (n in allN.take(2)) for (w in allW.take(2)) add(n, w)
+        return out.take(6)
     }
+
+    private fun shortUuid(u: UUID): String {
+        val t = u.toString().lowercase()
+        return if (t.startsWith("0000") && t.endsWith("-0000-1000-8000-00805f9b34fb")) t.substring(4, 8).uppercase() else t
+    }
+
+    /** A short text map of the adapter's Bluetooth services, for the report. */
+    private fun describeServices(g: BluetoothGatt): List<String> = g.services.map { s ->
+        shortUuid(s.uuid) + ": " + s.characteristics.joinToString(", ") { c ->
+            val p = c.properties
+            val tags = buildList {
+                if (p and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0) add("notify")
+                if (p and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0) add("indicate")
+                if (p and BluetoothGattCharacteristic.PROPERTY_WRITE != 0) add("write")
+                if (p and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0) add("write-no-resp")
+                if (p and BluetoothGattCharacteristic.PROPERTY_READ != 0) add("read")
+            }
+            shortUuid(c.uuid) + tags.joinToString(",", "[", "]")
+        }
+    }.take(12)
 
     /* ---------- Adapter commands ---------- */
 
@@ -683,11 +835,24 @@ class ObdManager(context: Context) {
     }
 
     private suspend fun initAdapter(): Boolean {
-        val hello = command("ATZ", 4000) ?: command("ATZ", 4000) ?: return false
-        if (hello.isEmpty()) return false
+        // Tolerant hello: some adapters ignore ATZ, or answer slowly the first time
+        var hello = command("ATZ", 4500)
+        if (hello.isNullOrBlank()) hello = command("ATZ", 4500)
+        if (hello.isNullOrBlank()) hello = command("ATWS", 3000)
+        if (hello.isNullOrBlank()) hello = command("ATI", 3000)
+        if (hello.isNullOrBlank()) {
+            dgReset = "(no answer)"
+            return false
+        }
+        dgReset = hello.replace("\n", " / ").take(80)
         header = ""
         customHeaderActive = false
         for (c in listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATAT1")) command(c)
+        if (simulator == null) {
+            dgInfo = command("ATI", 1500).orEmpty().replace("\n", " / ").take(80)
+            dgStn = command("STI", 1500).orEmpty().replace("\n", " / ").take(80)
+            dgVolt = command("ATRV", 1500).orEmpty().take(20)
+        }
         gmMode = simulator != null || Vehicles.presetFor(appContext) == GmPids.PRESET_S10
         // Fast path: start with the protocol that worked last time instead of searching for one
         val cached = if (simulator == null) connCache.protocolFor(currentAddress) else null
@@ -701,11 +866,34 @@ class ObdManager(context: Context) {
             header = ""
             loadSupported()
         }
+        // Still nothing: try every OBD-II protocol one by one
+        if (supported.size <= 1 && simulator == null) scanProtocols()
         if (supported.size > 1 && simulator == null && currentAddress.isNotEmpty()) {
             val digit = protocol.removePrefix("A").take(1)
             if (digit.isNotEmpty() && digit != "0") connCache.remember(currentAddress, currentBle, digit)
         }
         return true
+    }
+
+    /** Tries each of the nine OBD-II protocols in turn until the car answers. */
+    private suspend fun scanProtocols() {
+        for (p in PROTOCOL_ORDER) {
+            if (state == State.DISCONNECTED) return
+            val kLine = p in "345"
+            message = "Trying ${protocolName(p)}…"
+            header = ""
+            command("ATSP$p")
+            val r = command("0100", if (kLine) 15_000 else 6_000)
+            dgProbes += p to (r ?: "(no answer)").replace("\n", " / ").take(60)
+            if (r != null && r.contains("4100")) {
+                setHeader(GmPids.HEADER_FUNCTIONAL)
+                loadSupported()
+                if (supported.size > 1) return
+            }
+        }
+        command("ATSP0")
+        header = ""
+        message = "Adapter connected, but the car isn't answering. Turn the ignition on."
     }
 
     /** Asks the car which sensors it has. Also wakes up the adapter's protocol search. */
@@ -745,6 +933,7 @@ class ObdManager(context: Context) {
             out += CustomPids.refresh(appContext).map { it.key }
             supported = out
             message = null
+            connectDiag = null
         } else {
             supported = setOf("ATRV")
             message = "Adapter connected, but the car isn't answering. Turn the ignition on."
@@ -900,7 +1089,8 @@ class ObdManager(context: Context) {
                     continue
                 }
             }
-            val pids = if (polling) activePids.filter { it in supported }.sortedBy { GmPids.isGm(it) } else emptyList()
+            val want = if (polling) activePids else backgroundPids
+            val pids = want.filter { it in supported }.sortedBy { GmPids.isGm(it) }
             if (pids.isEmpty()) {
                 delay(300)
                 continue
@@ -908,6 +1098,7 @@ class ObdManager(context: Context) {
             for (key in pids) {
                 if (state != State.CONNECTED) return
                 val v = query(key) ?: continue
+                lastReply = android.os.SystemClock.elapsedRealtime()
                 values[key] = v
                 val h = history.getOrPut(key) { ArrayDeque() }
                 h.addLast(v)
@@ -1265,8 +1456,36 @@ class ObdManager(context: Context) {
             UUID.fromString("e7810a71-73ae-499d-8c15-faa9aef0c3f2"),
             UUID.fromString("0000fff0-0000-1000-8000-00805f9b34fb"),
             UUID.fromString("0000ffe0-0000-1000-8000-00805f9b34fb"),
-            UUID.fromString("6e400001-b5a3-f393-e0a9-e50e24dcca9e"),
+            UUID.fromString("6e400001-b5a3-f393-e0a9-e50e24dcca9e"), // Nordic UART
+            UUID.fromString("000018f0-0000-1000-8000-00805f9b34fb"), // some clones
+            UUID.fromString("49535343-fe7d-4ae5-8fa9-9fafd205e455"), // Microchip transparent UART
+            UUID.fromString("0000ffb0-0000-1000-8000-00805f9b34fb"),
+            UUID.fromString("0000ffd0-0000-1000-8000-00805f9b34fb"),
         )
+
+        /** Standard Bluetooth services that never carry OBD data. */
+        private val STANDARD_SERVICES = setOf(
+            UUID.fromString("00001800-0000-1000-8000-00805f9b34fb"), // generic access
+            UUID.fromString("00001801-0000-1000-8000-00805f9b34fb"), // generic attribute
+            UUID.fromString("0000180a-0000-1000-8000-00805f9b34fb"), // device information
+            UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb"), // battery
+        )
+
+        /** Order the nine OBD-II protocols are tried in when automatic detection fails. */
+        private val PROTOCOL_ORDER = listOf("6", "8", "7", "9", "5", "4", "3", "2", "1")
+
+        fun protocolName(p: String): String = when (p) {
+            "1" -> "SAE J1850 PWM"
+            "2" -> "SAE J1850 VPW"
+            "3" -> "ISO 9141-2"
+            "4" -> "ISO 14230-4 KWP (slow init)"
+            "5" -> "ISO 14230-4 KWP (fast init)"
+            "6" -> "CAN 11-bit 500k"
+            "7" -> "CAN 29-bit 500k"
+            "8" -> "CAN 11-bit 250k"
+            "9" -> "CAN 29-bit 250k"
+            else -> "protocol $p"
+        }
 
         val PERMISSIONS: Array<String> = if (android.os.Build.VERSION.SDK_INT >= 31) {
             arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)

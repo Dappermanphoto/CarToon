@@ -327,7 +327,7 @@ fun SpotifyScreen(spotify: SpotifyController, clientId: String, onOpenSettings: 
                 spotify.connect(context, clientId)
             }
             AuthorizationResponse.Type.ERROR ->
-                spotify.reportError("Spotify sign-in failed.\n\nSpotify says: ${response.error}")
+                spotify.reportError(FriendlyErrors.spotifySignIn(response.error))
             else -> spotify.reportError("Sign-in was cancelled.")
         }
     }
@@ -369,13 +369,7 @@ fun SpotifyScreen(spotify: SpotifyController, clientId: String, onOpenSettings: 
                 modifier = Modifier.fillMaxSize(),
             )
 
-            clientId.isBlank() -> EmptyState(
-                icon = AppIcons.Note,
-                title = "Add your Spotify Client ID",
-                body = "Make a free app at developer.spotify.com/dashboard, then paste its Client ID " +
-                    "into Settings on your phone.",
-                modifier = Modifier.fillMaxSize(),
-            ) { BigButton("Open Settings", onOpenSettings) }
+            clientId.isBlank() -> SpotifySetupGuide(onOpenSettings, Modifier.fillMaxSize())
 
             spotify.status == SpotifyController.Status.CONNECTING -> Box(
                 Modifier.fillMaxSize(),

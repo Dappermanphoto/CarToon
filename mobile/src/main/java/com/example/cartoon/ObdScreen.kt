@@ -174,6 +174,10 @@ fun ObdScreen(
                     fontSize = ui.body,
                     color = cs.onSurfaceVariant,
                 )
+                obd.message?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(it, fontSize = ui.small, color = cs.onSurfaceVariant)
+                }
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Pill("Cancel", color = cs.onSurfaceVariant, onClick = { obd.disconnect() })
@@ -255,7 +259,7 @@ fun ObdScreen(
                     ObdView.OVERLAY -> OverlayGraph(obd, metric, overlayPids) { overlayPids = it }
                     ObdView.DRIVE -> if (modules != null) DriveView(modules.fuel, modules.perf, metric)
                     ObdView.TERMINAL -> TerminalView(obd)
-                    ObdView.LOG -> if (modules != null) RecordView(modules.recorder)
+                    ObdView.LOG -> if (modules != null) RecordView(modules.recorder, metric)
                     ObdView.VOLTS -> if (modules != null) VoltagePanel(obd, modules.voltage)
                 }
             }

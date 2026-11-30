@@ -89,6 +89,63 @@ object PidTable {
     fun find(key: String): KnownPid? = all.firstOrNull { it.key == key.uppercase() }
 }
 
+/**
+ * Standard (SAE J1979) mode 01 items that are status codes or bit flags rather than gauges.
+ * They can't be drawn on a dial, so they're decoded into a sentence instead.
+ */
+object StatusPids {
+    private val NAMES = mapOf(
+        "12" to "Commanded secondary air status",
+        "13" to "Oxygen sensors present",
+        "1C" to "OBD standard the car meets",
+        "1E" to "Auxiliary input status",
+    )
+
+    fun has(key: String) = key.uppercase() in NAMES
+
+    fun name(key: String): String? = NAMES[key.uppercase()]
+
+    /** [data] is the reply bytes as hex text, like "04" or "04 1A". Returns a plain-English meaning. */
+    fun describe(key: String, data: String): String? {
+        val a = data.trim().split(" ").firstOrNull()?.toIntOrNull(16) ?: return null
+        return when (key.uppercase()) {
+            "12" -> when (a) {
+                1 -> "air upstream of the first catalytic converter"
+                2 -> "air downstream of the first catalytic converter inlet"
+                4 -> "air from the outside atmosphere, or off"
+                8 -> "pump commanded on for diagnostics"
+                0 -> "not reported"
+                else -> "value $a"
+            }
+            "13" -> {
+                val b1 = (0..3).filter { a and (1 shl it) != 0 }.map { it + 1 }
+                val b2 = (0..3).filter { a and (1 shl (it + 4)) != 0 }.map { it + 1 }
+                "bank 1: " + (if (b1.isEmpty()) "none" else "sensor " + b1.joinToString(", ")) +
+                    " · bank 2: " + (if (b2.isEmpty()) "none" else "sensor " + b2.joinToString(", "))
+            }
+            "1C" -> when (a) {
+                1 -> "OBD-II (California ARB)"
+                2 -> "OBD (Federal EPA)"
+                3 -> "OBD and OBD-II"
+                4 -> "OBD-I"
+                5 -> "not OBD compliant"
+                6 -> "EOBD (Europe)"
+                7 -> "EOBD and OBD-II"
+                8 -> "EOBD and OBD"
+                9 -> "EOBD, OBD and OBD-II"
+                10 -> "JOBD (Japan)"
+                11 -> "JOBD and OBD-II"
+                12 -> "JOBD and EOBD"
+                13 -> "JOBD, EOBD and OBD-II"
+                else -> "other standard (code $a)"
+            }
+            "1E" -> (if (a and 1 != 0) "power take-off active" else "power take-off off") +
+                (if (a and 0xFE != 0) " (other bits are manufacturer-specific)" else "")
+            else -> null
+        }
+    }
+}
+
 /** One sensor the car says it supports but CarToon doesn't know. */
 data class UnknownEntry(val key: String, val vehicle: String, val data: String, val seen: Long, val status: String)
 
@@ -181,6 +238,7 @@ class UnknownPidLog(context: Context, private val obd: ObdManager) {
 
     /** Looks the PID up in the built-in list. On a match it adds it as a custom sensor so it shows up in the app. */
     fun search(entry: UnknownEntry): String {
+        if (StatusPids.has(entry.key)) return "This is a standard status code, not a gauge, so there is nothing to add. It's decoded above."
         val known = PidTable.find(entry.key) ?: return "Not in the built-in list. Tap Web to look it up online."
         val vid = vehicleId()
         val cmd = "01${entry.key}"
@@ -282,6 +340,12 @@ fun UnknownPidsScreen(log: UnknownPidLog, onClose: () -> Unit) {
                         PidTable.find(e.key)?.let {
                             Text(
                                 "Looks like: ${it.name}" + (log.preview(e)?.let { p -> " = $p" } ?: ""),
+                                fontSize = ui.small, color = cs.primary,
+                            )
+                        }
+                        StatusPids.name(e.key)?.let { n ->
+                            Text(
+                                "Standard status code: $n" + (StatusPids.describe(e.key, e.data)?.let { m -> " = $m" } ?: ""),
                                 fontSize = ui.small, color = cs.primary,
                             )
                         }

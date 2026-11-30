@@ -217,26 +217,48 @@ class ObdService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private var locationType = false
+
+    /** Goes (or stays) foreground. Adds the location type when allowed so drive logs keep their GPS with the screen off. */
+    private fun goForeground(n: Notification, location: Boolean): Boolean {
+        val base = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        if (location) {
+            val ok = runCatching { startForeground(NOTE_ID, n, base or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) }.isSuccess
+            if (ok) return true
+        }
+        startForeground(NOTE_ID, n, base)
+        return false
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "OBD connection", NotificationManager.IMPORTANCE_MIN)
         )
-        startForeground(NOTE_ID, note("Looking for your OBD adapter…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        running = true
+        goForeground(note("Looking for your OBD adapter…"), false) // right away: Android allows only a few seconds
+        val modules = ObdHub.modules(this) // also makes sure the add-on modules (trips, alerts, drive recorder) are running
+        locationType = modules.recorder.hasLocationPermission() && goForeground(note("Looking for your OBD adapter…"), true)
         val auto = ObdHub.auto(this)
-        ObdHub.modules(this) // make sure the add-on modules (trips, alerts) are running too
         auto.trigger("service", strong = true)
         scope.launch {
             var idle = 0
             while (true) {
                 delay(2000)
-                val text = when (auto.status) {
-                    AutoConnector.Status.CONNECTED -> "Connected to your car"
-                    AutoConnector.Status.CONNECTING -> "Connecting…"
+                val rec = modules.recorder
+                val text = when {
+                    rec.recording -> "Recording your drive"
+                    auto.status == AutoConnector.Status.CONNECTED -> "Connected to your car"
+                    auto.status == AutoConnector.Status.CONNECTING -> "Connecting…"
                     else -> "Looking for your OBD adapter…"
                 }
+                // Upgrade to the location type once a recording needs it (only works while CarToon is on screen)
+                if (rec.recording && !locationType && AppVisibility.visible && rec.hasLocationPermission()) {
+                    locationType = goForeground(note(text), true)
+                }
+                if (!rec.recording) locationType = false
                 nm.notify(NOTE_ID, note(text))
-                idle = if (auto.status == AutoConnector.Status.IDLE) idle + 1 else 0
+                idle = if (auto.status == AutoConnector.Status.IDLE && !rec.needsService) idle + 1 else 0
                 if (idle >= 3) {
                     stopSelf()
                     break
@@ -262,6 +284,7 @@ class ObdService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
         scope.coroutineContext[Job]?.cancel()
         super.onDestroy()
     }
@@ -269,6 +292,9 @@ class ObdService : Service() {
     companion object {
         private const val CHANNEL = "obd"
         private const val NOTE_ID = 7
+
+        /** True while the service is up (the drive recorder uses it to keep a drive going with the screen off). */
+        @Volatile var running = false
 
         /** Starts the service; if Android refuses a background start, connects directly instead. */
         fun start(context: Context) {
@@ -316,6 +342,7 @@ class CarToonApplication : android.app.Application() {
     override fun onCreate() {
         super.onCreate()
         DtcDictionary.init(this)
+        CrashReporter.install(this)
         // Screen-on can't be declared in the manifest, so listen for it while the app process is alive
         runCatching {
             ContextCompat.registerReceiver(

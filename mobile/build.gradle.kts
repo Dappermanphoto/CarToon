@@ -22,8 +22,8 @@ android {
         applicationId = "com.slowcd7.cartoon"
         minSdk = 30
         targetSdk = 37
-        versionCode = 12
-        versionName = "2.4.1"
+        versionCode = 18
+        versionName = "2.6.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
